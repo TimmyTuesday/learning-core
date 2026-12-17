@@ -1,64 +1,68 @@
-"""Übung 12 – fülle die sieben Funktionen aus. Tests: pytest exercises/12_artefakte
+"""Übung 12 – Musterlösung."""
+import numpy as np
+import pandas as pd
 
-Konvention (wie in data_12.py): Achse 0 = Phasenkodierrichtung (eine k-Space-Zeile = ein Phasenschritt),
-Achse 1 = Frequenzkodierrichtung. Der k-Space ist zentriert: Mitte = [ny // 2, nx // 2].
-Alle Artefakt-Funktionen bekommen einen k-Space und geben einen NEUEN k-Space gleicher Form zurück
-(Eingabe nicht verändern!). Ins Bild kommst du mit data_12.to_image.
-"""
-import numpy as np  # noqa: F401
-import pandas as pd  # noqa: F401
-
-from data_12 import GRADE_BINS, GRADE_LABELS  # noqa: F401
+from data_12 import GRADE_BINS, GRADE_LABELS
 
 
 # ---------- Aufgabe 1: Artefakte im k-Space erzeugen ----------
 def truncate(kspace, keep):
-    # TODO: Gibbs – nur den zentralen keep × keep-Block behalten, alles andere auf 0 setzen
-    #   - Block beginnt bei ny // 2 - keep // 2 (bzw. nx // 2 - keep // 2) und ist keep breit
-    #   - Form bleibt gleich (anders als crop_kspace in Ü11); keep < 1 oder > Matrix -> ValueError
-    raise NotImplementedError
+    k = np.asarray(kspace)
+    ny, nx = k.shape
+    if keep < 1 or keep > min(ny, nx):
+        raise ValueError("keep muss zwischen 1 und der Matrixgröße liegen")
+    out = np.zeros_like(k)
+    y0, x0 = ny // 2 - keep // 2, nx // 2 - keep // 2
+    out[y0:y0 + keep, x0:x0 + keep] = k[y0:y0 + keep, x0:x0 + keep]
+    return out
 
 
 def undersample(kspace, r):
-    # TODO: Aliasing – nur jede r-te PHASENzeile behalten, die anderen Zeilen auf 0 setzen
-    #   - die Mittelzeile ny // 2 muss erhalten bleiben (Zeilen mit Abstand zur Mitte durch r teilbar)
-    #   - r = 1 -> unverändert; r keine ganze Zahl >= 1 -> ValueError
-    raise NotImplementedError
+    k = np.asarray(kspace)
+    if int(r) != r or r < 1:
+        raise ValueError("r muss eine ganze Zahl >= 1 sein")
+    ny = k.shape[0]
+    rows = (np.arange(ny) - ny // 2) % r == 0
+    out = k.copy()
+    out[~rows, :] = 0
+    return out
 
 
 def motion(kspace, lines, shift_px):
-    # TODO: Bewegung – der Kopf ist während der Phasenzeilen `lines` um shift_px Pixel in Zeilenrichtung verrutscht
-    #   - Verschiebung im Bild = linearer Phasenfaktor im k-Space (Fourier-Verschiebungssatz)
-    #   - nur die Zeilen in `lines` bekommen den Faktor, alle anderen bleiben unverändert
-    #   - Richtung: Wenn ALLE Zeilen betroffen sind, muss to_image(...) gleich np.roll(bild, shift_px, axis=0) sein
-    #   - shift_px darf auch eine Kommazahl sein
-    raise NotImplementedError
+    k = np.asarray(kspace).copy()
+    ny = k.shape[0]
+    ky = np.arange(ny) - ny // 2
+    phase = np.exp(-2j * np.pi * ky * shift_px / ny)
+    lines = np.asarray(lines)
+    k[lines, :] = k[lines, :] * phase[lines, None]
+    return k
 
 
 # ---------- Aufgabe 2: Artefakte messen ----------
 def overshoot(profile):
-    # TODO: Gibbs-Überschwinger einer ansteigenden Kante als Anteil des Sprungs
-    #   - lo = erster Wert, hi = letzter Wert; Ergebnis = (Maximum − hi) / (hi − lo); float
-    raise NotImplementedError
+    p = np.asarray(profile, dtype=float)
+    lo, hi = p[0], p[-1]
+    return float((p.max() - hi) / (hi - lo))
 
 
 def ghost_ratio(image, mask):
-    # TODO: mittleres Signal AUSSERHALB der Maske geteilt durch mittleres Signal INNERHALB; float
-    #   - Formen müssen gleich sein, sonst ValueError
-    raise NotImplementedError
+    image, mask = np.asarray(image), np.asarray(mask, dtype=bool)
+    if image.shape != mask.shape:
+        raise ValueError("image und mask brauchen dieselbe Form")
+    return float(image[~mask].mean() / image[mask].mean())
 
 
 def nrmse(image, reference):
-    # TODO: Wurzel aus dem mittleren quadratischen Fehler, geteilt durch die Spannweite der Referenz (max − min); float
-    #   - Formen müssen gleich sein, sonst ValueError
-    raise NotImplementedError
+    image, reference = np.asarray(image, dtype=float), np.asarray(reference, dtype=float)
+    if image.shape != reference.shape:
+        raise ValueError("image und reference brauchen dieselbe Form")
+    return float(np.sqrt(np.mean((image - reference) ** 2)) / (reference.max() - reference.min()))
 
 
 # ---------- Aufgabe 3: Ergebnistabelle ----------
 def severity_table(images, reference, mask):
-    # TODO: images = dict {Name: Betragsbild} -> DataFrame mit genau den Spalten artefakt, nrmse, ghost, grad
-    #   - eine Zeile pro Bild; nrmse gegen reference, ghost mit mask
-    #   - grad = Schweregrad aus der nrmse mit GRADE_BINS / GRADE_LABELS, Intervalle LINKS geschlossen ([0; 0,005) = keiner)
-    #     als GEORDNETE Kategorie mit allen vier Stufen (auch wenn eine nicht vorkommt)
-    #   - sortiert: schwerster Grad zuerst, innerhalb eines Grades größere nrmse zuerst; Index 0, 1, 2, …
-    raise NotImplementedError
+    rows = [{"artefakt": name, "nrmse": nrmse(img, reference), "ghost": ghost_ratio(img, mask)}
+            for name, img in images.items()]
+    df = pd.DataFrame(rows, columns=["artefakt", "nrmse", "ghost"])
+    df["grad"] = pd.cut(df["nrmse"], bins=GRADE_BINS, labels=GRADE_LABELS, right=False, ordered=True)
+    return df.sort_values(["grad", "nrmse"], ascending=[False, False]).reset_index(drop=True)
